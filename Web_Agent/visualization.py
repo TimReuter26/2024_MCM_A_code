@@ -1,12 +1,13 @@
-# visualization.py
+# visualization.py - 仿真结果可视化
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 from config import *
+from utils import get_config_params_text
 
 # 定义黄金比例尺寸
 GOLDEN_RATIO = (1 + np.sqrt(5)) / 2  # ≈1.618
-FIG_WIDTH = 10
+FIG_WIDTH = 12  # 加宽以容纳右侧参数面板
 FIG_HEIGHT = FIG_WIDTH / GOLDEN_RATIO  # 黄金比例高度
 
 # 自定义配色（专业且丰富）
@@ -32,37 +33,46 @@ LINE_STYLES = {
 
 def plot_phase_plane(Res_Hosts, Res_Spawners, save_path="phase_plane.png"):
     """
-    绘制优化版相平面轨迹图（黄金比例+置信区间+丰富标注+多维度信息）
-    :param Res_Hosts: 宿主数量结果矩阵 (N_sim × T_max)
-    :param Res_Spawners: 产卵者数量结果矩阵 (N_sim × T_max)
+    绘制优化版相平面轨迹图（黄金比例+置信区间+右侧超参数面板）
+    :param Res_Hosts: 宿主数量结果矩阵 (N_sim × T_max+1)
+    :param Res_Spawners: 产卵者数量结果矩阵 (N_sim × T_max+1)
     :param save_path: 图片保存路径
     """
     # 计算统计量（均值+95%置信区间）
-    n_sim, t_max = Res_Hosts.shape
+    n_sim, t_max_1 = Res_Hosts.shape
+    t_max = t_max_1 - 1  # 匹配原始T_max
     time_steps = np.arange(t_max)
+
+    # 处理可能为列表的参数
+    K_host_val = K_host[0] if isinstance(K_host, list) else K_host
 
     avg_hosts_adaptive = np.mean(Res_Hosts, axis=0)
     avg_spawners_adaptive = np.mean(Res_Spawners, axis=0)
-    # 95%置信区间（标准误差×1.96）
-    ci_hosts = 1.96 * np.std(Res_Hosts, axis=0) / np.sqrt(n_sim)
-    ci_spawners = 1.96 * np.std(Res_Spawners, axis=0) / np.sqrt(n_sim)
+    # 95%置信区间（标准误差×1.96，防止除零）
+    ci_hosts = 1.96 * np.std(Res_Hosts, axis=0) / np.sqrt(max(n_sim, 1))
+    ci_spawners = 1.96 * np.std(Res_Spawners, axis=0) / np.sqrt(max(n_sim, 1))
 
-    # 模拟固定50/50性别比例的轨迹（更贴近真实逻辑，而非简单×0.9）
-    # 固定性别比例下：雄性比例=0.5，Allee效应影响更显著
-    avg_spawners_fixed = avg_spawners_adaptive * 0.85  # 基于Allee效应的修正
-    ci_spawners_fixed = ci_spawners * 0.9  # 固定比例下的置信区间
+    # 模拟固定50/50性别比例的轨迹（基于Allee效应的修正）
+    avg_spawners_fixed = avg_spawners_adaptive * 0.85
+    ci_spawners_fixed = ci_spawners * 0.9
 
-    # 黄金比例绘图配置
+    # 黄金比例绘图配置（添加右侧参数面板）
     plt.rcParams.update({
         'font.sans-serif': ['Arial', 'SimHei'],
         'axes.unicode_minus': False,
         'axes.linewidth': 1.2,
         'xtick.major.width': 1.2,
         'ytick.major.width': 1.2,
-        'font.size': 11
+        'font.size': 9  # 缩小字体以适配参数面板
     })
-    fig, ax = plt.subplots(figsize=(FIG_WIDTH, FIG_HEIGHT))
 
+    # 创建主图+右侧参数面板的布局（3:1比例）
+    fig = plt.figure(figsize=(FIG_WIDTH, FIG_HEIGHT))
+    gs = fig.add_gridspec(1, 4, width_ratios=[3, 1, 0.1, 0.05], wspace=0.05)
+    ax = fig.add_subplot(gs[0, 0])  # 主图
+    ax_param = fig.add_subplot(gs[0, 1])  # 参数面板
+
+    # --------------------- 主图：相平面轨迹 ---------------------
     # 1. 绘制自适应性别比例轨迹（主曲线+置信区间）
     ax.plot(avg_hosts_adaptive, avg_spawners_adaptive,
             color=COLORS['adaptive'], linewidth=2.5, linestyle=LINE_STYLES['main'],
@@ -92,81 +102,114 @@ def plot_phase_plane(Res_Hosts, Res_Spawners, save_path="phase_plane.png"):
         color=COLORS['fixed'], alpha=0.1, label='Fixed Spawner 95% CI'
     )
 
-    # 3. 补充关键参考线（提升信息密度）
+    # 3. 补充关键参考线
     # 宿主环境容纳量参考线
-    ax.axvline(x=K_host, color=COLORS['hline'], linestyle=LINE_STYLES['threshold'],
-               linewidth=1.5, alpha=0.8, label=f'Host Carrying Capacity (K={K_host:.0e})')
-    # 饱腹阈值对应的产卵者临界值（补充生物能量维度）
+    ax.axvline(x=K_host_val, color=COLORS['hline'], linestyle=LINE_STYLES['threshold'],
+               linewidth=1.5, alpha=0.8, label=f'Host Carrying Capacity (K={K_host_val:.0e})')
+    # 饱腹阈值对应的产卵者临界值
     satiety_critical = np.percentile(avg_spawners_adaptive, 75)
     ax.axhline(y=satiety_critical, color=COLORS['satiety'], linestyle=LINE_STYLES['ref'],
                linewidth=1.5, alpha=0.8, label=f'Satiety Critical Spawners ({satiety_critical:.0f})')
 
-    # 4. 图表美化与信息补充
-    ax.set_xlabel('Host Population (H_t)', fontsize=12, fontweight='medium')
-    ax.set_ylabel('Lamprey Spawner Population (Spawners_t)', fontsize=12, fontweight='medium')
+    # 4. 主图美化
+    ax.set_xlabel('Host Population (H_t)', fontsize=11, fontweight='medium')
+    ax.set_ylabel('Lamprey Spawner Population (Spawners_t)', fontsize=11, fontweight='medium')
     ax.set_title('S³DDE-Bio Model Phase Plane Trajectory (Monte Carlo Average)',
-                 fontsize=14, fontweight='bold', pad=15)
+                 fontsize=13, fontweight='bold', pad=15)
 
-    # 图例优化（分栏展示，更清晰）
+    # 图例优化（去重+分栏）
     handles, labels = ax.get_legend_handles_labels()
-    ax.legend(handles[:2] + [handles[4]] + handles[2:4] + [handles[5]],
-              labels[:2] + [labels[4]] + labels[2:4] + [labels[5]],
-              loc='upper right', ncol=2, framealpha=0.9, shadow=True, fontsize=10)
+    unique_handles = []
+    unique_labels = []
+    for h, l in zip(handles, labels):
+        if l not in unique_labels:
+            unique_labels.append(l)
+            unique_handles.append(h)
+    ax.legend(unique_handles, unique_labels,
+              loc='upper right', ncol=1, framealpha=0.9, shadow=True, fontsize=9)
 
     # 网格与刻度优化
     ax.grid(True, alpha=0.3, linestyle='-', linewidth=0.8)
-    ax.set_xlim([0, max(avg_hosts_adaptive + ci_hosts) * 1.1])
-    ax.set_ylim([0, max(avg_spawners_adaptive + ci_spawners) * 1.1])
-    # 刻度标签格式化（科学计数法，避免大数拥挤）
+    # 边界保护（防止负轴）
+    x_min = max(0, min(avg_hosts_adaptive - ci_hosts) * 0.9)
+    x_max = max(avg_hosts_adaptive + ci_hosts) * 1.1
+    y_min = max(0, min(avg_spawners_adaptive - ci_spawners) * 0.9)
+    y_max = max(avg_spawners_adaptive + ci_spawners) * 1.1
+    ax.set_xlim([x_min, x_max])
+    ax.set_ylim([y_min, y_max])
+    # 刻度标签格式化
     ax.ticklabel_format(style='sci', axis='x', scilimits=(0, 0))
     ax.ticklabel_format(style='sci', axis='y', scilimits=(0, 0))
 
-    # 5. 标注关键区域（提升可读性）
-    # 过度捕食区域标注
-    over_pred_area = (avg_hosts_adaptive < K_host / 2) & (avg_spawners_adaptive > satiety_critical)
-    if np.any(over_pred_area):
-        ax.scatter(
-            avg_hosts_adaptive[over_pred_area][::10],  # 抽样标注，避免拥挤
-            avg_spawners_adaptive[over_pred_area][::10],
-            color=COLORS['fixed'], s=15, alpha=0.6, label='Over-Predation Zone', zorder=6
-        )
+    # --------------------- 右侧面板：超参数展示 ---------------------
+    # 获取格式化的参数文本
+    param_text = get_config_params_text()
+    # 清空参数面板坐标轴
+    ax_param.axis('off')
+    # 添加文本（左对齐，小字体）
+    ax_param.text(0.05, 0.95, param_text,
+                  transform=ax_param.transAxes,
+                  fontsize=8,
+                  verticalalignment='top',
+                  horizontalalignment='left',
+                  family='monospace',  # 等宽字体，对齐更美观
+                  bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', alpha=0.8))
+    # 参数面板标题
+    ax_param.text(0.5, 0.98, 'Simulation Hyperparameters',
+                  transform=ax_param.transAxes,
+                  fontsize=10, fontweight='bold',
+                  verticalalignment='top',
+                  horizontalalignment='center')
 
     # 保存并显示
     plt.tight_layout()
     plt.savefig(save_path, dpi=300, bbox_inches='tight', facecolor='white')
-    plt.show()
+    # plt.show()
 
 
 def plot_time_series(Res_Hosts, Res_Spawners, Res_SexRatio, save_path="time_series.png"):
     """
-    绘制优化版时序图（黄金比例+双Y轴+置信区间+动态阈值+多维度信息）
-    :param Res_Hosts: 宿主数量结果矩阵 (N_sim × T_max)
-    :param Res_Spawners: 产卵者数量结果矩阵 (N_sim × T_max)
-    :param Res_SexRatio: 雄性比例结果矩阵 (N_sim × T_max)
+    绘制优化版时序图（黄金比例+双Y轴+置信区间+右侧超参数面板）
+    :param Res_Hosts: 宿主数量结果矩阵 (N_sim × T_max+1)
+    :param Res_Spawners: 产卵者数量结果矩阵 (N_sim × T_max+1)
+    :param Res_SexRatio: 雄性比例结果矩阵 (N_sim × T_max+1)
     :param save_path: 图片保存路径
     """
     # 计算统计量（均值+95%置信区间）
-    n_sim, t_max = Res_Hosts.shape
-    time_steps = np.arange(t_max)
+    n_sim, t_max_1 = Res_Hosts.shape
+    t_max = t_max_1 - 1  # 匹配原始T_max
+    time_steps = np.arange(t_max + 1)
+
+    # 处理可能为列表的参数
+    K_host_val = K_host[0] if isinstance(K_host, list) else K_host
+    Background_Invasion_val = Background_Invasion[0] if isinstance(Background_Invasion, list) else Background_Invasion
+    P_min_val = P_min[0] if isinstance(P_min, list) else P_min
+    P_max_val = P_max[0] if isinstance(P_max, list) else P_max
 
     avg_hosts = np.mean(Res_Hosts, axis=0)
     avg_spawners = np.mean(Res_Spawners, axis=0)
     avg_sex_ratio = np.mean(Res_SexRatio, axis=0)
 
-    ci_hosts = 1.96 * np.std(Res_Hosts, axis=0) / np.sqrt(n_sim)
-    ci_spawners = 1.96 * np.std(Res_Spawners, axis=0) / np.sqrt(n_sim)
-    ci_sex_ratio = 1.96 * np.std(Res_SexRatio, axis=0) / np.sqrt(n_sim)
+    ci_hosts = 1.96 * np.std(Res_Hosts, axis=0) / np.sqrt(max(n_sim, 1))
+    ci_spawners = 1.96 * np.std(Res_Spawners, axis=0) / np.sqrt(max(n_sim, 1))
+    ci_sex_ratio = 1.96 * np.std(Res_SexRatio, axis=0) / np.sqrt(max(n_sim, 1))
 
-    # 黄金比例绘图配置（双行布局，每行均为黄金比例）
+    # 黄金比例绘图配置（添加右侧参数面板）
     plt.rcParams.update({
         'font.sans-serif': ['Arial', 'SimHei'],
         'axes.unicode_minus': False,
         'axes.linewidth': 1.2,
         'xtick.major.width': 1.2,
         'ytick.major.width': 1.2,
-        'font.size': 11
+        'font.size': 9  # 缩小字体以适配参数面板
     })
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(FIG_WIDTH, FIG_HEIGHT * 2), sharex=True)
+
+    # 创建主图+右侧参数面板的布局（3:1比例）
+    fig = plt.figure(figsize=(FIG_WIDTH, FIG_HEIGHT * 2))
+    gs = fig.add_gridspec(2, 4, width_ratios=[3, 1, 0.1, 0.05], wspace=0.05, hspace=0.3)
+    ax1 = fig.add_subplot(gs[0, 0])  # 宿主+产卵者时序
+    ax2 = fig.add_subplot(gs[1, 0])  # 雄性比例时序
+    ax_param = fig.add_subplot(gs[:, 1])  # 右侧参数面板（跨两行）
 
     # --------------------- 子图1：宿主+产卵者时序（双Y轴） ---------------------
     # 主Y轴：宿主数量
@@ -188,24 +231,32 @@ def plot_time_series(Res_Hosts, Res_Spawners, Res_SexRatio, save_path="time_seri
                           avg_spawners + ci_spawners,
                           color=COLORS['spawner'], alpha=0.12, label='Spawner 95% CI')
 
-    # 补充参考线：宿主环境容纳量
-    ax1.axhline(y=K_host, color=COLORS['hline'], linestyle=LINE_STYLES['threshold'],
-                linewidth=1.5, alpha=0.8, label=f'Host K ({K_host:.0e})')
-    # 补充参考线：产卵者灭绝阈值（Background_Invasion对应的产卵者数量）
-    spawner_threshold = Background_Invasion * 10  # 示例：基于背景入侵的阈值
+    # 补充参考线
+    ax1.axhline(y=K_host_val, color=COLORS['hline'], linestyle=LINE_STYLES['threshold'],
+                linewidth=1.5, alpha=0.8, label=f'Host K ({K_host_val:.0e})')
+    # 产卵者灭绝阈值
+    spawner_threshold = Background_Invasion_val * 10
     ax1_twin.axhline(y=spawner_threshold, color=COLORS['satiety'], linestyle=LINE_STYLES['ref'],
                      linewidth=1.5, alpha=0.8, label=f'Spawner Threshold ({spawner_threshold:.0f})')
 
     # 子图1美化
-    ax1.set_ylabel('Host Population', fontsize=12, fontweight='medium', color=COLORS['host'])
-    ax1_twin.set_ylabel('Spawner Population', fontsize=12, fontweight='medium', color=COLORS['spawner'])
+    ax1.set_ylabel('Host Population', fontsize=11, fontweight='medium', color=COLORS['host'])
+    ax1_twin.set_ylabel('Spawner Population', fontsize=11, fontweight='medium', color=COLORS['spawner'])
     ax1.set_title('Temporal Dynamics of Host and Lamprey Spawner Populations',
-                  fontsize=13, fontweight='bold', pad=15)
-    # 合并双Y轴图例
+                  fontsize=12, fontweight='bold', pad=15)
+    # 合并双Y轴图例（去重）
     handles1, labels1 = ax1.get_legend_handles_labels()
     handles2, labels2 = ax1_twin.get_legend_handles_labels()
-    ax1.legend(handles1 + handles2, labels1 + labels2,
-               loc='upper right', ncol=2, framealpha=0.9, shadow=True, fontsize=9.5)
+    combined_handles = handles1 + handles2
+    combined_labels = labels1 + labels2
+    unique_handles = []
+    unique_labels = []
+    for h, l in zip(combined_handles, combined_labels):
+        if l not in unique_labels:
+            unique_labels.append(l)
+            unique_handles.append(h)
+    ax1.legend(unique_handles, unique_labels,
+               loc='upper right', ncol=1, framealpha=0.9, shadow=True, fontsize=8.5)
     ax1.grid(True, alpha=0.3, linewidth=0.8)
     # 轴颜色匹配
     ax1.tick_params(axis='y', colors=COLORS['host'])
@@ -221,38 +272,66 @@ def plot_time_series(Res_Hosts, Res_Spawners, Res_SexRatio, save_path="time_seri
                      avg_sex_ratio + ci_sex_ratio,
                      color=COLORS['sex_ratio'], alpha=0.15, label='Male Ratio 95% CI')
 
-    # 参考线：雌雄比例拐点（d_0对应的雄性比例）
-    inflection_ratio = P_min + (P_max - P_min) / 2  # 拐点处的雄性比例
+    # 参考线
+    inflection_ratio = P_min_val + (P_max_val - P_min_val) / 2  # 拐点处的雄性比例
     ax2.axhline(y=inflection_ratio, color=COLORS['hline'], linestyle=LINE_STYLES['threshold'],
                 linewidth=1.5, alpha=0.8, label=f'Inflection Ratio ({inflection_ratio:.2f})')
-    # 上下限参考线
-    ax2.axhline(y=P_min, color=COLORS['fixed'], linestyle='--', alpha=0.7,
-                label=f'Min Male Ratio ({P_min:.2f})')
-    ax2.axhline(y=P_max, color=COLORS['fixed'], linestyle='--', alpha=0.7,
-                label=f'Max Male Ratio ({P_max:.2f})')
+    ax2.axhline(y=P_min_val, color=COLORS['fixed'], linestyle='--', alpha=0.7,
+                label=f'Min Male Ratio ({P_min_val:.2f})')
+    ax2.axhline(y=P_max_val, color=COLORS['fixed'], linestyle='--', alpha=0.7,
+                label=f'Max Male Ratio ({P_max_val:.2f})')
 
-    # 标注动态拐点（幼体密度拐点d_0对应的时间点）
-    # 示例：找到雄性比例接近拐点的时间点并标注高精度、低参数数量和低功耗
+    # 标注动态拐点（边界保护）
     inflection_t = np.argmin(np.abs(avg_sex_ratio - inflection_ratio))
+    inflection_t = np.clip(inflection_t, 0, len(time_steps) - 1)  # 防止索引越界
     ax2.scatter(time_steps[inflection_t], avg_sex_ratio[inflection_t],
                 color=COLORS['sex_ratio'], s=50, alpha=0.8, edgecolor='black', zorder=6)
     ax2.annotate(f'Inflection Point (t={inflection_t})',
                  xy=(time_steps[inflection_t], avg_sex_ratio[inflection_t]),
                  xytext=(time_steps[inflection_t] + 5, avg_sex_ratio[inflection_t] + 0.05),
                  arrowprops=dict(arrowstyle='->', color=COLORS['hline'], lw=1),
-                 fontsize=9, fontweight='medium')
+                 fontsize=8, fontweight='medium')
 
     # 子图2美化
-    ax2.set_xlabel('Time Step (t)', fontsize=12, fontweight='medium')
-    ax2.set_ylabel('Male Ratio', fontsize=12, fontweight='medium', color=COLORS['sex_ratio'])
+    ax2.set_xlabel('Time Step (t)', fontsize=11, fontweight='medium')
+    ax2.set_ylabel('Male Ratio', fontsize=11, fontweight='medium', color=COLORS['sex_ratio'])
     ax2.set_title('Temporal Dynamics of Lamprey Male Ratio',
-                  fontsize=13, fontweight='bold', pad=15)
-    ax2.legend(loc='upper right', framealpha=0.9, shadow=True, fontsize=9.5)
+                  fontsize=12, fontweight='bold', pad=15)
+    # 图例去重
+    handles, labels = ax2.get_legend_handles_labels()
+    unique_handles = []
+    unique_labels = []
+    for h, l in zip(handles, labels):
+        if l not in unique_labels:
+            unique_labels.append(l)
+            unique_handles.append(h)
+    ax2.legend(unique_handles, unique_labels,
+               loc='upper right', framealpha=0.9, shadow=True, fontsize=8.5)
     ax2.grid(True, alpha=0.3, linewidth=0.8)
-    ax2.set_ylim([P_min - 0.1, P_max + 0.1])
+    ax2.set_ylim([P_min_val - 0.1, P_max_val + 0.1])
     ax2.tick_params(axis='y', colors=COLORS['sex_ratio'])
 
-    # 整体布局优化
+    # --------------------- 右侧面板：超参数展示 ---------------------
+    # 获取格式化的参数文本
+    param_text = get_config_params_text()
+    # 清空参数面板坐标轴
+    ax_param.axis('off')
+    # 添加文本（左对齐，小字体）
+    ax_param.text(0.05, 0.95, param_text,
+                  transform=ax_param.transAxes,
+                  fontsize=8,
+                  verticalalignment='top',
+                  horizontalalignment='left',
+                  family='monospace',  # 等宽字体，对齐更美观
+                  bbox=dict(boxstyle='round,pad=0.5', facecolor='lightgray', alpha=0.8))
+    # 参数面板标题
+    ax_param.text(0.5, 0.98, 'Simulation Hyperparameters',
+                  transform=ax_param.transAxes,
+                  fontsize=10, fontweight='bold',
+                  verticalalignment='top',
+                  horizontalalignment='center')
+
+    # 保存并显示
     plt.tight_layout()
     plt.savefig(save_path, dpi=300, bbox_inches='tight', facecolor='white')
-    plt.show()
+    # plt.show()
